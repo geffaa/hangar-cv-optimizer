@@ -1,9 +1,7 @@
 # Hangar Aircraft Positioning & Collision Detection System
 
 Aircraft detection (computer vision), hangar space optimization (search
-algorithms), and collision detection for FBO hangar operations — a portfolio
-project built around the CV + algorithms stack described in Starlight
-Hangars' job posting ([starlighthangars.com](https://sttugs.com)).
+algorithms), and collision detection for hangar operations.
 
 Full problem breakdown, dataset research, and experiment log live in
 [`docs/`](docs/) and [`05-python-cv-hangar-automation/00-project-breakdown.md`](https://github.com/geffaa/Portfolio-Ideas) (SDLC plan this project follows).
@@ -35,13 +33,23 @@ Dataset: [Airbus Aircraft Detection](https://huggingface.co/datasets/jason1966/a
 against 12 other open aircraft-detection datasets, and why this one was kept
 as the training basis, is in [`docs/dataset-research.md`](docs/dataset-research.md).
 
+## Interface
+
+![Floor plan with six aircraft parked](docs/screenshots/plan.png)
+
+- **Floor plan:** pick aircraft by type, plan the layout, then drag, nudge
+  (arrow keys) or rotate (R) any aircraft. Each move is checked by the backend,
+  which returns the measured gap.
+- **Aircraft detection:** try three held-out sample images or upload one, filter
+  by confidence, and review the least certain detections first.
+
+![Aircraft detection](docs/screenshots/detect.jpg)
+
 ## Architecture
 
 The Python backend does all CV/algorithm work. A separate Blazor Server
-(.NET 8) frontend (`frontend/`) consumes it purely as a REST client via
+(.NET 10) frontend (`frontend/`) consumes it purely as a REST client via
 `HttpClient` — no positioning/collision logic is duplicated across languages.
-Chosen over Streamlit/React specifically because the job posting names
-ASP.NET Core + Blazor.
 
 ```
 Upload image ──▶ /detect (YOLOv8) ──▶ pixel bounding boxes
@@ -51,7 +59,8 @@ Hangar + aircraft list ──▶ /optimize-layout (greedy + simulated annealing)
                      /check-collision (Shapely) ── validates every layout
                                 │
                                 ▼
-                     Blazor Server UI ── SVG render, red = violation
+                     Blazor Server UI ── floor plan to scale, drag to adjust,
+                                          every move re-checked by /check-collision
 ```
 
 ## Running locally
@@ -63,7 +72,7 @@ uv sync
 uv run uvicorn hangar_cv_optimizer.api.main:app --reload
 ```
 
-Frontend (separate terminal, requires .NET 8 SDK):
+Frontend (separate terminal, requires .NET 10 SDK):
 
 ```bash
 cd frontend
@@ -102,7 +111,7 @@ docker run -p 7860:7860 hangar-cv-optimizer
 uv run pytest -q
 ```
 
-28 tests: unit tests for the collision checker and solver, a property-based
+29 tests: unit tests for the collision checker and solver, a property-based
 test (Hypothesis) verifying the solver's "no overlap" invariant across 200
 generated cases, and integration tests against the real FastAPI app. CV tests
 skip gracefully if the gitignored dataset/training-run artifacts aren't

@@ -1,15 +1,15 @@
 ---
 name: run-hangar-cv-optimizer
-description: Build, run, and drive hangar-cv-optimizer (Python/FastAPI CV+optimization backend + Blazor Server .NET 8 frontend). Use when asked to start the app, run its tests, take a screenshot of the Layout Planner or Aircraft Detection pages, or verify an end-to-end change actually works in the browser.
+description: Build, run, and drive hangar-cv-optimizer (Python/FastAPI CV+optimization backend + Blazor Server .NET 10 frontend). Use when asked to start the app, run its tests, take a screenshot of the Layout Planner or Aircraft Detection pages, or verify an end-to-end change actually works in the browser.
 ---
 
 Two-process web app: a Python (FastAPI) backend does aircraft detection
 (YOLOv8), hangar layout optimization, and collision checking; a separate
-Blazor Server (.NET 8) frontend (`frontend/`) consumes it purely as a REST
+Blazor Server (.NET 10) frontend (`frontend/`) consumes it purely as a REST
 client. Both must be running. Drive it via
 `.claude/skills/run-hangar-cv-optimizer/driver.mjs`, a headless-Chromium
 Playwright script — Blazor Server needs a real SignalR/WebSocket circuit
-for its interactive buttons, so `curl` alone can't click "Optimize Layout"
+for its interactive buttons, so `curl` alone can't click "Plan layout"
 or drive a file upload.
 
 All paths below are relative to the repo root (`hangar-cv-optimizer/`).
@@ -19,14 +19,13 @@ Verified on macOS (Homebrew); no Linux/container-specific steps were needed.
 
 ```bash
 brew install uv                 # Python package manager for the backend
-brew install dotnet-sdk@8       # .NET 8 SDK for the frontend (not on default PATH)
+brew install dotnet       # .NET 10 SDK for the frontend 
 ```
 
 `dotnet` is not automatically on `PATH` after this brew install — every
 command below that touches the frontend needs:
 
 ```bash
-export PATH="/opt/homebrew/opt/dotnet@8/bin:$PATH"
 ```
 
 The driver itself needs Node + Playwright's Chromium, installed once inside
@@ -64,7 +63,6 @@ for i in $(seq 1 30); do curl -sf http://127.0.0.1:8811/health >/dev/null && ech
 **Frontend** (background, port 5299):
 
 ```bash
-export PATH="/opt/homebrew/opt/dotnet@8/bin:$PATH"
 cd hangar-cv-optimizer/frontend
 HangarBackend__BaseUrl="http://127.0.0.1:8811" \
 ASPNETCORE_URLS="http://127.0.0.1:5299" \
@@ -72,8 +70,6 @@ ASPNETCORE_ENVIRONMENT=Development \
 nohup dotnet run --no-launch-profile > /tmp/frontend.log 2>&1 &
 for i in $(seq 1 30); do curl -sf http://127.0.0.1:5299/ >/dev/null && echo up && break; sleep 1; done
 ```
-
-`ASPNETCORE_ENVIRONMENT=Development` is not optional - see Gotchas.
 
 **Drive it** and get screenshots:
 
@@ -84,10 +80,10 @@ node hangar-cv-optimizer/.claude/skills/run-hangar-cv-optimizer/driver.mjs "$SAM
 ```
 
 Prints `CONSOLE_ERRORS: [...]` (should be `[]`) and writes three
-screenshots to `/tmp/shots/`: `01-home.png` (empty Layout Planner),
-`02-optimized.png` (after clicking "Optimize Layout" - collision status
-badge + placed aircraft rendered as SVG rectangles), `03-detect.png`
-(after uploading `$SAMPLE` - green bounding boxes overlaid on the image).
+screenshots to `/tmp/shots/`: `01-home.png` (first planned layout),
+`02-optimized.png` (after clicking "Plan layout" - collision status
+badge + aircraft drawn to scale as SVG outlines), `03-detect.png`
+(after uploading `$SAMPLE` - yellow bounding boxes overlaid on the image).
 `data/yolo/images/test/*.jpg` only exists after running
 `scripts/prepare_yolo_dataset.py`; any other real image file works fine for
 a quick check, it just won't have ground-truth aircraft to compare against.
@@ -109,29 +105,18 @@ browser. Layout Planner is the home page; Aircraft Detection is at
 
 ```bash
 cd hangar-cv-optimizer
-uv run pytest -q       # 28 tests: collision/solver unit + property-based + API integration
+uv run pytest -q       # 29 tests: collision/solver unit + property-based + API integration
 ```
 
 CV-specific tests skip automatically if `data/` (gitignored dataset) isn't
 present locally - not a failure, just reduced coverage.
 
 ```bash
-export PATH="/opt/homebrew/opt/dotnet@8/bin:$PATH"
 cd frontend && dotnet build   # 0 warnings, 0 errors expected
 ```
 
 ## Gotchas
 
-- **Missing `ASPNETCORE_ENVIRONMENT=Development` → unstyled page, no
-  crash.** Without it, `dotnet run` serves the app in Production mode,
-  which does not dynamically serve the CSS-isolation bundle
-  (`HangarDashboard.styles.css`, generated from `*.razor.css` files like
-  the sidebar's `MainLayout.razor.css`). The page loads and Bootstrap/
-  `app.css` still 200, but the dark sidebar and component-scoped styles
-  silently 404 and vanish - no error banner, just wrong-looking output
-  that's easy to mistake for "it's running fine." `dotnet publish` (real
-  deploys) bundles this file into `wwwroot` physically regardless of
-  environment, so this is a `dotnet run`-only trap, not a deploy bug.
 - **Locale-dependent decimal separators break SVG rendering.** On a
   machine with a comma-decimal locale (e.g. id-ID), Razor's default
   `@someDouble` interpolation into markup renders `"617,37"` instead of
@@ -167,9 +152,6 @@ cd frontend && dotnet build   # 0 warnings, 0 errors expected
 
 ## Troubleshooting
 
-- **`dotnet: command not found`**: `dotnet-sdk@8` installs to
-  `/opt/homebrew/opt/dotnet@8/bin`, not a default `PATH` location on
-  Homebrew/Apple Silicon. Export the `PATH` line from Prerequisites.
 - **`Failed to bind to address http://127.0.0.1:5299: address already in
   use`**: a previous frontend process is still holding the port (see the
   `pkill -f` gotcha above). `lsof -ti:5299 | xargs -r kill -9`, confirm

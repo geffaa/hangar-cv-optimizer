@@ -1,51 +1,133 @@
-html, body {
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+/* Colours follow a real hangar floor: sealed concrete, yellow safety paint, white aircraft. */
+@font-face { font-family: Barlow; font-weight: 400; src: url(fonts/barlow-400.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Barlow; font-weight: 500; src: url(fonts/barlow-500.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Barlow; font-weight: 600; src: url(fonts/barlow-600.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; src: url(fonts/barlow-semi-condensed-600.woff2) format("woff2"); font-display: swap; }
+
+:root {
+    --ink: #1b2a38;
+    --muted: #536270;
+    --line: #c5cfd6;
+    --panel: #ffffff;
+    --wall: #e8edf0;
+    --slab: #8d9ba4;
+    --paint: #ffc91f;
+    --blue: #14508f;
+    --red: #b3241c;
+    --green: #17663f;
 }
 
-a, .btn-link {
-    color: #006bb7;
+* { box-sizing: border-box; }
+body { margin: 0; font: 400 1rem/1.45 Barlow, sans-serif; color: var(--ink); background: var(--wall); }
+h1, h2, p, ul { margin: 0; padding: 0; }
+h1, h2, .brand, .status strong { font-family: "Barlow Semi Condensed", Barlow, sans-serif; font-weight: 600; }
+h1 { font-size: 1.75rem; line-height: 1.15; }
+h1:focus { outline: none; }
+h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
+small { display: block; font-size: .875rem; color: var(--muted); }
+ul { list-style: none; }
+
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+.topbar { display: flex; align-items: stretch; gap: 2rem; padding: 0 1.5rem; background: var(--ink); color: #fff; }
+.brand { font-size: 1.375rem; color: #fff; text-decoration: none; align-self: center; }
+.topbar nav { display: flex; gap: 1.5rem; }
+.topbar nav a { padding: .9rem 0 .7rem; color: #d3dde5; text-decoration: none; border-bottom: 4px solid transparent; }
+.topbar nav a:hover { color: #fff; }
+.topbar nav a.active { color: #fff; border-color: var(--paint); }
+.topbar :focus-visible { outline-color: var(--paint); }
+
+.planner { display: grid; grid-template-columns: 21rem minmax(0, 1fr); min-height: calc(100vh - 3.4rem); }
+.panel { background: var(--panel); border-right: 1px solid var(--line); padding: 1.5rem; }
+.intro { margin-top: .4rem; color: var(--muted); }
+
+button, select, input[type=number], .upload {
+    font: 500 1rem/1.2 Barlow, sans-serif; color: var(--ink); background: #fff;
+    border: 1px solid #83919c; border-radius: 4px; padding: .55rem .75rem;
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: #edf2f5; }
+button:disabled { opacity: .6; cursor: default; }
+button.primary { width: 100%; margin-top: 1.25rem; padding: .8rem; background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { background: #0e3f73; }
+button.quiet { border-color: transparent; background: none; padding: .4rem .3rem; font-size: .875rem; color: var(--muted); text-decoration: underline; }
+
+.fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+.fields label { font-size: .875rem; color: var(--muted); }
+.fields span { display: flex; align-items: center; gap: .3rem; margin-top: .2rem; }
+.fields input { width: 100%; min-width: 0; padding: .5rem; }
+
+.fleet li { display: grid; grid-template-columns: 2.1rem 1fr auto; align-items: center; padding: .45rem .3rem; border-top: 1px solid var(--line); }
+.fleet li:last-child { border-bottom: 1px solid var(--line); }
+.fleet li.selected { background: #fff4cc; }
+.fleet .warn { color: var(--red); font-weight: 500; }
+.add { display: flex; gap: .5rem; margin-top: .75rem; }
+.add select { flex: 1; min-width: 0; }
+
+.stage { padding: 1.25rem 1.5rem 1.5rem; min-width: 0; }
+.status { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1.5rem; min-height: 2.2rem; }
+.status strong { font-size: 1.5rem; }
+.ok { color: var(--green); }
+.bad { color: var(--red); }
+.hint { color: var(--red); }
+
+.floor { display: block; width: 100%; max-height: calc(100vh - 13rem); margin: .5rem 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+.slab { fill: var(--slab); stroke: var(--ink); stroke-width: .6; }
+.tick { stroke: var(--muted); stroke-width: .12; }
+.ruler { font-size: 1.35px; fill: var(--muted); text-anchor: middle; }
+.ruler.side { text-anchor: end; }
+
+.aircraft { cursor: grab; outline: none; }
+.aircraft:active { cursor: grabbing; }
+.zone { fill: rgb(255 201 31 / .1); stroke: var(--paint); stroke-width: .22; stroke-dasharray: 1.1 .6; }
+.body { fill: #fff; stroke: var(--ink); stroke-width: 1.25px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.tag { font: 600 1.6px "Barlow Semi Condensed", sans-serif; text-anchor: middle; fill: var(--ink); stroke: #fff; stroke-width: .5; paint-order: stroke; pointer-events: none; }
+.aircraft.selected .zone { stroke-dasharray: none; stroke-width: .34; fill: rgb(255 201 31 / .28); }
+.aircraft:focus-visible .zone { stroke: var(--ink); stroke-width: .5; }
+.aircraft.conflict .zone { stroke: var(--red); fill: rgb(179 36 28 / .22); }
+.aircraft.conflict .body { fill: #ffe3e0; stroke: var(--red); }
+.gap { stroke: var(--red); stroke-width: .4; }
+.gap-text { font: 600 1.9px "Barlow Semi Condensed", sans-serif; fill: var(--red); stroke: #fff; stroke-width: .6; paint-order: stroke; text-anchor: middle; }
+
+.below { display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5rem; min-height: 3rem; }
+.below p { color: var(--muted); max-width: 60ch; }
+.conflicts { color: var(--red); font-weight: 500; }
+.tools { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+
+.samples { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.samples button, .crops button { padding: .3rem .3rem .4rem; font-size: .875rem; }
+.samples img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; margin-bottom: .3rem; border-radius: 2px; }
+button.current { border-color: var(--ink); box-shadow: 0 0 0 2px var(--paint); }
+.upload { display: block; text-align: center; margin: .6rem 0; cursor: pointer; }
+.upload:hover { background: #edf2f5; }
+.upload:focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
+.upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.slider { display: flex; align-items: center; gap: .75rem; }
+.slider input { flex: 1; accent-color: var(--blue); }
+.slider output { font-weight: 600; min-width: 2.6rem; text-align: right; }
+
+.photo { display: block; max-width: 100%; width: calc(100vh - 8.5rem); min-width: min(100%, 26rem); margin-top: .5rem; background: var(--slab); }
+.box { fill: none; stroke: var(--paint); stroke-width: 3px; vector-effect: non-scaling-stroke; }
+.box.focused { stroke: #fff; stroke-width: 6px; fill: rgb(255 255 255 / .35); }
+.crops { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: .6rem; margin-top: .7rem; }
+.crops svg { display: block; width: 100%; aspect-ratio: 1; margin-bottom: .3rem; pointer-events: none; }
+.review p { color: var(--muted); }
+.review h2 { margin-top: 1.25rem; }
+.empty { margin-top: 2rem; color: var(--muted); }
+
+@media (min-width: 1200px) {
+    .stage:has(.photo) { display: grid; grid-template-columns: minmax(0, auto) minmax(13rem, 1fr); grid-template-rows: auto 1fr; column-gap: 1.5rem; }
+    .stage:has(.photo) .status { grid-column: 1 / -1; }
+    .crops { grid-template-columns: repeat(2, minmax(0, 8rem)); }
+    .review h2 { margin-top: .5rem; }
+}
+@media (max-width: 820px) {
+    .planner { grid-template-columns: minmax(0, 1fr); }
+    .panel { border-right: 0; border-bottom: 1px solid var(--line); padding: 1.25rem 1rem; }
+    .stage { order: -1; padding: 1rem; }
+    .topbar { padding: 0 1rem; gap: 1.25rem; }
+    .below { flex-direction: column; gap: .75rem; }
 }
 
-.btn-primary {
-    color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
-}
-
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
-}
-
-.content {
-    padding-top: 1.1rem;
-}
-
-h1:focus {
-    outline: none;
-}
-
-.valid.modified:not([type=checkbox]) {
-    outline: 1px solid #26b050;
-}
-
-.invalid {
-    outline: 1px solid #e50000;
-}
-
-.validation-message {
-    color: #e50000;
-}
-
-.blazor-error-boundary {
-    background: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTYiIGhlaWdodD0iNDkiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIG92ZXJmbG93PSJoaWRkZW4iPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDAiPjxyZWN0IHg9IjIzNSIgeT0iNTEiIHdpZHRoPSI1NiIgaGVpZ2h0PSI0OSIvPjwvY2xpcFBhdGg+PC9kZWZzPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMCkiIHRyYW5zZm9ybT0idHJhbnNsYXRlKC0yMzUgLTUxKSI+PHBhdGggZD0iTTI2My41MDYgNTFDMjY0LjcxNyA1MSAyNjUuODEzIDUxLjQ4MzcgMjY2LjYwNiA1Mi4yNjU4TDI2Ny4wNTIgNTIuNzk4NyAyNjcuNTM5IDUzLjYyODMgMjkwLjE4NSA5Mi4xODMxIDI5MC41NDUgOTIuNzk1IDI5MC42NTYgOTIuOTk2QzI5MC44NzcgOTMuNTEzIDI5MSA5NC4wODE1IDI5MSA5NC42NzgyIDI5MSA5Ny4wNjUxIDI4OS4wMzggOTkgMjg2LjYxNyA5OUwyNDAuMzgzIDk5QzIzNy45NjMgOTkgMjM2IDk3LjA2NTEgMjM2IDk0LjY3ODIgMjM2IDk0LjM3OTkgMjM2LjAzMSA5NC4wODg2IDIzNi4wODkgOTMuODA3MkwyMzYuMzM4IDkzLjAxNjIgMjM2Ljg1OCA5Mi4xMzE0IDI1OS40NzMgNTMuNjI5NCAyNTkuOTYxIDUyLjc5ODUgMjYwLjQwNyA1Mi4yNjU4QzI2MS4yIDUxLjQ4MzcgMjYyLjI5NiA1MSAyNjMuNTA2IDUxWk0yNjMuNTg2IDY2LjAxODNDMjYwLjczNyA2Ni4wMTgzIDI1OS4zMTMgNjcuMTI0NSAyNTkuMzEzIDY5LjMzNyAyNTkuMzEzIDY5LjYxMDIgMjU5LjMzMiA2OS44NjA4IDI1OS4zNzEgNzAuMDg4N0wyNjEuNzk1IDg0LjAxNjEgMjY1LjM4IDg0LjAxNjEgMjY3LjgyMSA2OS43NDc1QzI2Ny44NiA2OS43MzA5IDI2Ny44NzkgNjkuNTg3NyAyNjcuODc5IDY5LjMxNzkgMjY3Ljg3OSA2Ny4xMTgyIDI2Ni40NDggNjYuMDE4MyAyNjMuNTg2IDY2LjAxODNaTTI2My41NzYgODYuMDU0N0MyNjEuMDQ5IDg2LjA1NDcgMjU5Ljc4NiA4Ny4zMDA1IDI1OS43ODYgODkuNzkyMSAyNTkuNzg2IDkyLjI4MzcgMjYxLjA0OSA5My41Mjk1IDI2My41NzYgOTMuNTI5NSAyNjYuMTE2IDkzLjUyOTUgMjY3LjM4NyA5Mi4yODM3IDI2Ny4zODcgODkuNzkyMSAyNjcuMzg3IDg3LjMwMDUgMjY2LjExNiA4Ni4wNTQ3IDI2My41NzYgODYuMDU0N1oiIGZpbGw9IiNGRkU1MDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPjwvZz48L3N2Zz4=) no-repeat 1rem/1.8rem, #b32121;
-    padding: 1rem 1rem 1rem 3.7rem;
-    color: white;
-}
-
-    .blazor-error-boundary::after {
-        content: "An error has occurred."
-    }
-
-.darker-border-checkbox.form-check-input {
-    border-color: #929292;
-}
+#blazor-error-ui { display: none; position: fixed; inset: auto 0 0; padding: .8rem 1.5rem; background: var(--red); color: #fff; }
+#blazor-error-ui a { color: #fff; }

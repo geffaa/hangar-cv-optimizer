@@ -1,186 +1,333 @@
 @page "/"
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 @using HangarDashboard.Models
 @using HangarDashboard.Services
 @using static HangarDashboard.Services.InvariantFormat
 @inject HangarApiClient Api
+@inject IJSRuntime JS
 
-<PageTitle>Hangar Layout Planner</PageTitle>
+<PageTitle>Floor plan | Hangar</PageTitle>
 
-<h1>Hangar Layout Planner</h1>
-<p>
-    Consumes the Python (FastAPI) <code>hangar_cv_optimizer</code> backend's
-    <code>/optimize-layout</code> endpoint - this Blazor app does not
-    re-implement any positioning or collision logic itself.
-</p>
+<div class="planner">
+    <section class="panel" aria-label="Plan settings">
+        <h1>Floor plan</h1>
+        <p class="intro">List the aircraft staying tonight, plan the layout, then drag any aircraft to adjust it.</p>
 
-<div class="row">
-    <div class="col-md-4">
-        <h4>Hangar</h4>
-        <div class="mb-2">
-            <label>Width (m)</label>
-            <InputNumber class="form-control" @bind-Value="hangarWidth" />
-        </div>
-        <div class="mb-2">
-            <label>Height (m)</label>
-            <InputNumber class="form-control" @bind-Value="hangarHeight" />
-        </div>
-        <div class="mb-2">
-            <label>Clearance (m)</label>
-            <InputNumber class="form-control" @bind-Value="clearanceM" />
+        <h2>Hangar</h2>
+        <div class="fields">
+            <label>Width <span><input type="number" min="10" max="150" @bind="hangarWidth" @bind:after="RecheckAsync" /> m</span></label>
+            <label>Depth <span><input type="number" min="10" max="150" @bind="hangarHeight" @bind:after="RecheckAsync" /> m</span></label>
+            <label>Min. gap <span><input type="number" min="0" max="15" step="0.5" @bind="clearanceM" @bind:after="RecheckAsync" /> m</span></label>
         </div>
 
-        <h4 class="mt-4">Aircraft</h4>
-        @foreach (var (aircraft, index) in aircraftRows.Select((a, i) => (a, i)))
-        {
-            <div class="row g-1 mb-1 align-items-center">
-                <div class="col-3"><input class="form-control form-control-sm" @bind="aircraft.Id" placeholder="id" /></div>
-                <div class="col-3"><input type="number" class="form-control form-control-sm" @bind="aircraft.WingspanM" placeholder="wingspan m" /></div>
-                <div class="col-3"><input type="number" class="form-control form-control-sm" @bind="aircraft.LengthM" placeholder="length m" /></div>
-                <div class="col-3">
-                    <button class="btn btn-sm btn-outline-danger" @onclick="() => aircraftRows.RemoveAt(index)">x</button>
-                </div>
-            </div>
-        }
-        <button class="btn btn-sm btn-outline-secondary mt-2" @onclick="AddAircraftRow">+ Add aircraft</button>
-
-        <div class="mt-4">
-            <button class="btn btn-primary" @onclick="RunOptimize" disabled="@isLoading">
-                @(isLoading ? "Optimizing..." : "Optimize Layout")
-            </button>
-        </div>
-
-        @if (errorMessage is not null)
-        {
-            <div class="alert alert-danger mt-3">@errorMessage</div>
-        }
-    </div>
-
-    <div class="col-md-8">
-        <h4>Result</h4>
-        @if (result is not null)
-        {
-            <p>
-                Placed: <strong>@result.Result.Placed.Count</strong> /
-                @(result.Result.Placed.Count + result.Result.UnplacedIds.Count)
-                &nbsp;|&nbsp; Utilization: <strong>@((result.Result.Utilization * 100).ToString("0.0"))%</strong>
-                &nbsp;|&nbsp;
-                Collision status:
-                @if (result.CollisionReport.IsClear)
-                {
-                    <span class="badge bg-success">clear</span>
-                }
-                else
-                {
-                    <span class="badge bg-danger">@result.CollisionReport.Violations.Count violation(s)</span>
-                }
-            </p>
-
-            @if (result.Result.UnplacedIds.Count > 0)
+        <h2>Aircraft</h2>
+        <ul class="fleet">
+            @foreach (var a in fleet)
             {
-                <p class="text-warning">Unplaced: @string.Join(", ", result.Result.UnplacedIds)</p>
+                <li @key="a.Id" class="@(a.Id == selectedId ? "selected" : null)">
+                    <b>@a.Id</b>
+                    <div>
+                        @a.Type.Name
+                        <small>@a.Type.WingspanM.Inv() m span, @a.Type.LengthM.Inv() m long</small>
+                        @if (unplaced.Contains(a.Id))
+                        {
+                            <small class="warn">Does not fit with this gap</small>
+                        }
+                    </div>
+                    <button type="button" class="quiet" @onclick="() => RemoveAsync(a)" aria-label="Remove @a.Id, @a.Type.Name">Remove</button>
+                </li>
+            }
+        </ul>
+        <div class="add">
+            <select @bind="typeToAdd" aria-label="Aircraft type to add">
+                @foreach (var t in AircraftType.All)
+                {
+                    <option value="@t.Name">@t.Name</option>
+                }
+            </select>
+            <button type="button" @onclick="Add">Add</button>
+        </div>
+
+        <button type="button" class="primary" @onclick="PlanAsync" disabled="@(isPlanning || fleet.Count == 0)">
+            @(isPlanning ? "Planning layout" : "Plan layout")
+        </button>
+    </section>
+
+    <section class="stage" aria-label="Hangar floor">
+        <div class="status" role="status">
+            @if (error is not null)
+            {
+                <strong class="bad">@error</strong>
+            }
+            else if (isPlanning && placed.Count == 0)
+            {
+                <strong>Planning layout</strong>
+            }
+            else
+            {
+                <strong class="@(violations.Count == 0 ? "ok" : "bad")">
+                    @(violations.Count == 0 ? "All gaps are clear" : violations.Count == 1 ? "1 conflict" : $"{violations.Count} conflicts")
+                </strong>
+                <span>@placed.Count of @fleet.Count aircraft parked</span>
+                <span>@((UsedShare * 100).ToString("0", Culture))% of the floor used</span>
+                @if (needsPlan)
+                {
+                    <span class="hint">The aircraft list changed. Plan the layout again to include it.</span>
+                }
+            }
+        </div>
+
+        <svg @ref="floor" class="floor" viewBox="@($"-5 -5 {(hangarWidth + 7).Inv()} {(hangarHeight + 7).Inv()}")"
+             role="group" aria-label="Floor, @hangarWidth.Inv() by @hangarHeight.Inv() metres">
+            <rect class="slab" width="@hangarWidth.Inv()" height="@hangarHeight.Inv()" />
+            @for (var m = 0; m <= hangarWidth; m += 5)
+            {
+                <line class="tick" x1="@m" x2="@m" y1="-0.8" y2="@(m % 10 == 0 ? "-2" : "-1.4")" />
+            }
+            @for (var m = 0; m <= hangarHeight; m += 5)
+            {
+                <line class="tick" y1="@m" y2="@m" x1="-0.8" x2="@(m % 10 == 0 ? "-2" : "-1.4")" />
+            }
+            @Rulers()
+
+            @foreach (var a in placed)
+            {
+                <g @key="a.Id" data-aircraft="@a.Id" data-x="@a.Center.X.Inv()" data-y="@a.Center.Y.Inv()" data-rot="@a.RotationDeg.Inv()"
+                   transform="@($"translate({a.Center.X.Inv()} {a.Center.Y.Inv()}) rotate({a.RotationDeg.Inv()})")"
+                   class="@AircraftClass(a.Id)" tabindex="0" role="button"
+                   aria-label="@a.Id, @a.Label. Arrow keys move, R rotates."
+                   @onfocus="() => selectedId = a.Id">
+                    <rect class="zone" x="@((-(a.LengthM + clearanceM) / 2).Inv())" y="@((-(a.WingspanM + clearanceM) / 2).Inv())"
+                          width="@((a.LengthM + clearanceM).Inv())" height="@((a.WingspanM + clearanceM).Inv())" rx="@((clearanceM / 2).Inv())" />
+                    <path class="body" d="@AircraftType.Outline(ShapeOf(a.Id))" transform="@($"scale({a.LengthM.Inv()} {a.WingspanM.Inv()})")" />
+                    @Label(a)
+                </g>
             }
 
-            <div class="border" style="width: 100%; max-width: 700px;">
-                <svg viewBox="@($"0 0 {hangarWidth.Inv()} {hangarHeight.Inv()}")" style="width: 100%; background: #f5f5f5;">
-                    <rect x="0" y="0" width="@hangarWidth.Inv()" height="@hangarHeight.Inv()" fill="none" stroke="black" stroke-width="0.3" />
+            @foreach (var v in violations.Where(v => v.Type == "clearance_breach" && v.AircraftIds.Count == 2))
+            {
+                @GapLine(v)
+            }
+        </svg>
 
-                    @foreach (var aircraft in result.Result.Placed)
+        <div class="below">
+            @if (violations.Count > 0)
+            {
+                <ul class="conflicts">
+                    @foreach (var v in violations)
                     {
-                        var isInViolation = result.CollisionReport.Violations.Any(v => v.AircraftIds.Contains(aircraft.Id));
-                        var color = isInViolation ? "#e74c3c" : "#3498db";
-                        var halfLength = aircraft.LengthM / 2;
-                        var halfWingspan = aircraft.WingspanM / 2;
-                        var transform = $"translate({aircraft.Center.X.Inv()}, {aircraft.Center.Y.Inv()}) rotate({aircraft.RotationDeg.Inv()})";
-
-                        <g transform="@transform">
-                            <rect x="@((-halfLength).Inv())"
-                                  y="@((-halfWingspan).Inv())"
-                                  width="@aircraft.LengthM.Inv()" height="@aircraft.WingspanM.Inv()"
-                                  fill="@color" fill-opacity="0.7" stroke="black" stroke-width="0.15" />
-                        </g>
-                        @RenderAircraftLabel(aircraft)
+                        <li>@Describe(v)</li>
                     }
-                </svg>
-            </div>
-        }
-        else
-        {
-            <p class="text-muted">Run the optimizer to see a layout here.</p>
-        }
-    </div>
+                </ul>
+            }
+            else
+            {
+                <p>Yellow outlines mark the gap to keep between aircraft. If two outlines overlap, they are too close.</p>
+            }
+            @if (selectedId is not null && placed.Any(a => a.Id == selectedId))
+            {
+                <div class="tools">
+                    <span>@selectedId selected</span>
+                    <button type="button" @onclick="() => Rotate(selectedId!, -15)">Rotate left</button>
+                    <button type="button" @onclick="() => Rotate(selectedId!, 15)">Rotate right</button>
+                </div>
+            }
+        </div>
+    </section>
 </div>
 
 @code {
-    private double hangarWidth = 80;
-    private double hangarHeight = 60;
-    private double clearanceM = 3.0;
-    private bool isLoading;
-    private string? errorMessage;
-    private OptimizeLayoutResponse? result;
+    private static readonly System.Globalization.CultureInfo Culture = System.Globalization.CultureInfo.InvariantCulture;
 
-    private List<AircraftRow> aircraftRows = new()
-    {
-        new AircraftRow { Id = "a1", WingspanM = 8, LengthM = 10 },
-        new AircraftRow { Id = "a2", WingspanM = 8, LengthM = 10 },
-        new AircraftRow { Id = "a3", WingspanM = 12, LengthM = 15 },
-    };
+    private record Parked(string Id, AircraftType Type);
 
-    private void AddAircraftRow()
+    private double hangarWidth = 70;
+    private double hangarHeight = 50;
+    private double clearanceM = 3;
+    private string typeToAdd = "Cessna 172";
+    private int nextNumber = 1;
+
+    private readonly List<Parked> fleet = [];
+    private List<AircraftFootprint> placed = [];
+    private List<string> unplaced = [];
+    private List<Violation> violations = [];
+
+    private string? selectedId;
+    private string? error;
+    private bool isPlanning;
+    private bool needsPlan;
+    private int checkVersion;
+
+    private ElementReference floor;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<Home>? self;
+
+    private HangarBoundary Hangar => new(
+        [new(0, 0), new(hangarWidth, 0), new(hangarWidth, hangarHeight), new(0, hangarHeight)], []);
+
+    private double UsedShare => placed.Sum(a => a.LengthM * a.WingspanM) / Math.Max(1, hangarWidth * hangarHeight);
+
+    protected override void OnInitialized()
     {
-        aircraftRows.Add(new AircraftRow { Id = $"a{aircraftRows.Count + 1}", WingspanM = 8, LengthM = 10 });
+        foreach (var name in new[] { "Gulfstream G650", "Challenger 350", "Citation CJ3+", "King Air 350", "Pilatus PC-12", "Cessna 172" })
+            AddType(name);
     }
 
-    private async Task RunOptimize()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        errorMessage = null;
-        isLoading = true;
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./planner.js");
+        await module.InvokeVoidAsync("attach", floor, self);
+        await PlanAsync();
+        StateHasChanged();
+    }
+
+    private void AddType(string name) =>
+        fleet.Add(new($"A{nextNumber++}", AircraftType.All.First(t => t.Name == name)));
+
+    private void Add()
+    {
+        AddType(typeToAdd);
+        needsPlan = true;
+    }
+
+    private async Task RemoveAsync(Parked a)
+    {
+        fleet.Remove(a);
+        placed.RemoveAll(p => p.Id == a.Id);
+        unplaced.Remove(a.Id);
+        if (selectedId == a.Id) selectedId = null;
+        await RecheckAsync();
+    }
+
+    private async Task PlanAsync()
+    {
+        isPlanning = true;
+        error = null;
+        StateHasChanged();
         try
         {
-            var hangar = new HangarBoundary(
-                new List<Point>
-                {
-                    new(0, 0),
-                    new(hangarWidth, 0),
-                    new(hangarWidth, hangarHeight),
-                    new(0, hangarHeight),
-                },
-                new List<List<Point>>()
-            );
-
-            var aircraft = aircraftRows
-                .Select(a => new PlaceableAircraft(a.Id, "", a.WingspanM, a.LengthM))
-                .ToList();
-
-            var request = new OptimizeLayoutRequest(hangar, aircraft, clearanceM, 2.0, 150, 42);
-            result = await Api.OptimizeLayoutAsync(request);
+            var request = new OptimizeLayoutRequest(
+                Hangar,
+                fleet.Select(a => new PlaceableAircraft(a.Id, a.Type.Name, a.Type.WingspanM, a.Type.LengthM)).ToList(),
+                clearanceM, 2.0, 60, 42);
+            var response = await Api.OptimizeLayoutAsync(request);
+            checkVersion++;
+            placed = response.Result.Placed;
+            unplaced = response.Result.UnplacedIds;
+            violations = response.CollisionReport.Violations;
+            needsPlan = false;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            errorMessage = $"Failed to reach backend: {ex.Message}. Is the FastAPI server running?";
+            error = "Could not reach the planning service. Start the Python backend, then plan again.";
         }
         finally
         {
-            isLoading = false;
+            isPlanning = false;
         }
     }
 
-    // SVG <text> collides with Razor's own reserved <text> markup tag, so it
-    // can't be written directly in the .razor markup - emit it as raw HTML instead.
-    private MarkupString RenderAircraftLabel(AircraftFootprint aircraft)
+    private Task RecheckAsync() => CheckAsync(placed);
+
+    private async Task CheckAsync(List<AircraftFootprint> layout)
     {
-        var x = aircraft.Center.X.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var y = aircraft.Center.Y.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var label = System.Net.WebUtility.HtmlEncode(aircraft.Id);
-        return new MarkupString(
-            $"<text x=\"{x}\" y=\"{y}\" font-size=\"1.5\" text-anchor=\"middle\" fill=\"white\">{label}</text>"
-        );
+        var version = ++checkVersion;
+        try
+        {
+            var report = await Api.CheckCollisionAsync(Hangar, layout, clearanceM);
+            if (version != checkVersion) return; // a newer move is already being checked
+            violations = report.Violations;
+            error = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            error = "Could not check the gaps. Start the Python backend, then move the aircraft again.";
+        }
+        StateHasChanged();
     }
 
-    private class AircraftRow
+    private List<AircraftFootprint> With(string id, Func<AircraftFootprint, AircraftFootprint> change) =>
+        placed.Select(a => a.Id == id ? change(a) : a).ToList();
+
+    /// <summary>Checks a position mid-drag without storing it, so the shape is not redrawn under the pointer.</summary>
+    [JSInvokable]
+    public Task PreviewMove(string id, double x, double y) =>
+        CheckAsync(With(id, a => a with { Center = new(x, y) }));
+
+    [JSInvokable]
+    public Task CommitMove(string id, double x, double y)
     {
-        public string Id { get; set; } = "";
-        public double WingspanM { get; set; }
-        public double LengthM { get; set; }
+        placed = With(id, a => a with { Center = new(x, y) });
+        return RecheckAsync();
+    }
+
+    [JSInvokable]
+    public Task Nudge(string id, double dx, double dy)
+    {
+        placed = With(id, a => a with { Center = new(Math.Round(a.Center.X + dx, 1), Math.Round(a.Center.Y + dy, 1)) });
+        return RecheckAsync();
+    }
+
+    [JSInvokable]
+    public Task Rotate(string id, double degrees)
+    {
+        placed = With(id, a => a with { RotationDeg = (a.RotationDeg + degrees + 360) % 360 });
+        return RecheckAsync();
+    }
+
+    private Silhouette ShapeOf(string id) => fleet.First(a => a.Id == id).Type.Shape;
+
+    private string AircraftClass(string id) =>
+        "aircraft"
+        + (violations.Any(v => v.AircraftIds.Contains(id)) ? " conflict" : "")
+        + (id == selectedId ? " selected" : "");
+
+    private string Describe(Violation v)
+    {
+        var ids = string.Join(" and ", v.AircraftIds);
+        return v.Type switch
+        {
+            "aircraft_overlap" => $"{ids} overlap.",
+            "clearance_breach" => $"{ids} are {v.DistanceM?.ToString("0.0", Culture)} m apart. The minimum is {clearanceM.ToString("0.0", Culture)} m.",
+            "outside_boundary" => $"{ids} is outside the hangar walls.",
+            _ => $"{ids} touches an obstacle.",
+        };
+    }
+
+    // SVG <text> collides with Razor's reserved <text> tag, so labels are emitted as raw markup.
+    private static MarkupString Text(string cls, double x, double y, string value, string extra = "") =>
+        new($"<text class=\"{cls}\" x=\"{x.Inv()}\" y=\"{y.Inv()}\" {extra}>{System.Net.WebUtility.HtmlEncode(value)}</text>");
+
+    private static MarkupString Label(AircraftFootprint a) =>
+        Text("tag", 0, 0.55, a.Id, $"transform=\"rotate({(-a.RotationDeg).Inv()})\"");
+
+    private MarkupString Rulers()
+    {
+        var parts = new System.Text.StringBuilder();
+        for (var m = 0; m <= hangarWidth; m += 10) parts.Append(Text("ruler", m, -2.6, m == 0 ? "0 m" : m.ToString(Culture)).Value);
+        for (var m = 10; m <= hangarHeight; m += 10) parts.Append(Text("ruler side", -2.5, m + 0.5, m.ToString(Culture)).Value);
+        return new(parts.ToString());
+    }
+
+    private MarkupString GapLine(Violation v)
+    {
+        var first = placed.FirstOrDefault(a => a.Id == v.AircraftIds[0]);
+        var second = placed.FirstOrDefault(a => a.Id == v.AircraftIds[1]);
+        if (first is null || second is null) return new("");
+        var (a, b) = FloorGeometry.ClosestPoints(first, second);
+        return new(
+            $"<line class=\"gap\" x1=\"{a.X.Inv()}\" y1=\"{a.Y.Inv()}\" x2=\"{b.X.Inv()}\" y2=\"{b.Y.Inv()}\"/>"
+            + Text("gap-text", (a.X + b.X) / 2, (a.Y + b.Y) / 2 - 0.8, $"{v.DistanceM?.ToString("0.0", Culture)} m").Value);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        self?.Dispose();
+        if (module is null) return;
+        try { await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
     }
 }

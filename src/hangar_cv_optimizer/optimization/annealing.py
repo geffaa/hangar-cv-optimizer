@@ -45,6 +45,10 @@ def anneal_layout(
     temperature = initial_temperature
 
     for _ in range(iterations):
+        # Every aircraft is parked, so the objective is already at its maximum:
+        # no other order can score higher.
+        if len(best_placed) == len(aircraft):
+            break
         if len(current_order) < 2:
             break
 

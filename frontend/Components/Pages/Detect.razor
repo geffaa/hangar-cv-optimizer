@@ -2,76 +2,168 @@
 @rendermode InteractiveServer
 @using HangarDashboard.Models
 @using HangarDashboard.Services
-@inject HangarApiClient Api
 @using static HangarDashboard.Services.InvariantFormat
+@inject HangarApiClient Api
+@inject IWebHostEnvironment Env
 
-<PageTitle>Aircraft Detection</PageTitle>
+<PageTitle>Aircraft detection | Hangar</PageTitle>
 
-<h1>Aircraft Detection</h1>
-<p>Upload an image; the Python backend runs a YOLOv8 model and returns pixel bounding boxes.</p>
+<div class="planner">
+    <section class="panel" aria-label="Image and settings">
+        <h1>Aircraft detection</h1>
+        <p class="intro">Finds and counts aircraft in an overhead image. Works best on satellite or drone photos taken from directly above.</p>
 
-<InputFile OnChange="OnFileSelected" accept=".jpg,.jpeg,.png" />
-
-@if (isLoading)
-{
-    <p class="mt-3">Running detection...</p>
-}
-
-@if (errorMessage is not null)
-{
-    <div class="alert alert-danger mt-3">@errorMessage</div>
-}
-
-@if (imageDataUrl is not null && detectionResult is not null)
-{
-    <p class="mt-3">
-        Image: @detectionResult.ImageWidth x @detectionResult.ImageHeight px
-        &nbsp;|&nbsp; Detections: <strong>@detectionResult.Detections.Count</strong>
-    </p>
-
-    <div style="max-width: 900px;">
-        <svg viewBox="0 0 @detectionResult.ImageWidth @detectionResult.ImageHeight" style="width: 100%;">
-            <image href="@imageDataUrl" x="0" y="0" width="@detectionResult.ImageWidth" height="@detectionResult.ImageHeight" />
-            @foreach (var det in detectionResult.Detections)
+        <h2>Image</h2>
+        <div class="samples">
+            @foreach (var s in Samples)
             {
-                <rect x="@det.XMin.Inv()" y="@det.YMin.Inv()"
-                      width="@((det.XMax - det.XMin).Inv())" height="@((det.YMax - det.YMin).Inv())"
-                      fill="none" stroke="#2ecc71" stroke-width="@((detectionResult.ImageWidth / 300.0).Inv())" />
+                <button type="button" class="@(source == s.Url ? "current" : null)" @onclick="() => UseSampleAsync(s)" disabled="@isLoading">
+                    <img src="@s.Url" alt="" />@s.Name
+                </button>
             }
-        </svg>
-    </div>
-}
+        </div>
+        <label class="upload">
+            Upload an image
+            <InputFile OnChange="UploadAsync" accept=".jpg,.jpeg,.png" disabled="@isLoading" />
+        </label>
+        <small>JPG or PNG, up to 20 MB. Sample images: Airbus Aircraft Detection dataset, CC BY-NC-SA 4.0. The model was not trained on them.</small>
+
+        <h2><label for="threshold">Minimum confidence</label></h2>
+        <div class="slider">
+            <input id="threshold" type="range" min="10" max="90" step="5" @bind="threshold" @bind:event="oninput" />
+            <output>@threshold%</output>
+        </div>
+        <small>Raise it to drop doubtful detections. Lower it to catch aircraft that are small or partly hidden.</small>
+    </section>
+
+    <section class="stage" aria-label="Result">
+        <div class="status" role="status">
+            @if (error is not null)
+            {
+                <strong class="bad">@error</strong>
+            }
+            else if (isLoading)
+            {
+                <strong>Looking for aircraft</strong>
+            }
+            else if (result is not null)
+            {
+                <strong class="ok">@Shown.Count aircraft found</strong>
+                <span>@(result.Detections.Count - Shown.Count) hidden below @threshold%</span>
+            }
+        </div>
+
+        @if (source is not null && result is not null)
+        {
+            <svg class="photo" viewBox="0 0 @result.ImageWidth @result.ImageHeight" role="img" aria-label="@Shown.Count aircraft marked on the image">
+                <image id="photo-source" href="@source" width="@result.ImageWidth" height="@result.ImageHeight" />
+                @foreach (var d in Shown)
+                {
+                    <rect class="@(d == focused ? "box focused" : "box")" x="@d.XMin.Inv()" y="@d.YMin.Inv()"
+                          width="@((d.XMax - d.XMin).Inv())" height="@((d.YMax - d.YMin).Inv())" />
+                }
+            </svg>
+
+            @if (Shown.Count > 0)
+            {
+                <div class="review">
+                    <h2>Check these first</h2>
+                    <p>The detections the model is least sure about. Select one to find it on the image.</p>
+                    <div class="crops">
+                        @foreach (var d in Shown.OrderBy(d => d.Confidence).Take(8))
+                        {
+                            <button type="button" class="@(d == focused ? "current" : null)" @onclick="() => focused = d == focused ? null : d">
+                                <svg viewBox="@CropBox(d)" aria-hidden="true"><use href="#photo-source" /></svg>
+                                @((d.Confidence * 100).ToString("0"))% sure
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        }
+        else if (!isLoading && error is null)
+        {
+            <p class="empty">Choose a sample or upload an image to start.</p>
+        }
+    </section>
+</div>
 
 @code {
+    private record Sample(string Name, string Url);
+
+    private static readonly Sample[] Samples =
+        [new("Apron", "samples/apron.jpg"), new("Runway", "samples/runway.jpg"), new("Gates", "samples/gates.jpg")];
+
+    private const double LowestConfidence = 0.10; // fetched once, then filtered by the slider
+
     private bool isLoading;
-    private string? errorMessage;
-    private string? imageDataUrl;
-    private DetectionResult? detectionResult;
+    private int threshold = 25;
+    private string? error;
+    private string? source;
+    private DetectionResult? result;
+    private Detection? focused;
 
-    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    private List<Detection> Shown => result?.Detections.Where(d => d.Confidence * 100 >= threshold).ToList() ?? [];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        errorMessage = null;
-        detectionResult = null;
-        isLoading = true;
+        if (!firstRender) return;
+        await UseSampleAsync(Samples[0]);
+        StateHasChanged();
+    }
 
+    private async Task UseSampleAsync(Sample s) =>
+        await DetectAsync(async () =>
+            (await File.ReadAllBytesAsync(Path.Combine(Env.WebRootPath, s.Url)), Path.GetFileName(s.Url), s.Url));
+
+    private async Task UploadAsync(InputFileChangeEventArgs e) =>
+        await DetectAsync(async () =>
+        {
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            var bytes = memory.ToArray();
+            return (bytes, e.File.Name, $"data:{e.File.ContentType};base64,{Convert.ToBase64String(bytes)}");
+        });
+
+    private async Task DetectAsync(Func<Task<(byte[] Bytes, string Name, string Url)>> load)
+    {
+        error = null;
+        focused = null;
+        isLoading = true;
+        StateHasChanged();
         try
         {
-            var file = e.File;
-            using var stream = file.OpenReadStream(maxAllowedSize: 20 * 1024 * 1024);
-            using var memoryStream = new MemoryStream();
-            await stream.CopyToAsync(memoryStream);
-            var bytes = memoryStream.ToArray();
-
-            imageDataUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(bytes)}";
-            detectionResult = await Api.DetectAsync(bytes, file.Name);
+            var image = await load();
+            var detections = await Api.DetectAsync(image.Bytes, image.Name, LowestConfidence);
+            source = image.Url;
+            result = detections;
         }
-        catch (Exception ex)
+        catch (IOException)
         {
-            errorMessage = $"Detection failed: {ex.Message}. Is the FastAPI server running with trained weights available?";
+            error = "This file could not be read. Use a JPG or PNG smaller than 20 MB.";
+        }
+        catch (HttpRequestException ex)
+        {
+            error = ex.StatusCode is null
+                ? "Could not reach the detection service. Start the Python backend, then try again."
+                : "The detection service could not process this image. Try another JPG or PNG.";
+        }
+        catch (TaskCanceledException)
+        {
+            error = "Detection took too long. Try a smaller image.";
         }
         finally
         {
             isLoading = false;
         }
+    }
+
+    private static string CropBox(Detection d)
+    {
+        var size = Math.Max(d.XMax - d.XMin, d.YMax - d.YMin) * 1.8;
+        var x = (d.XMin + d.XMax - size) / 2;
+        var y = (d.YMin + d.YMax - size) / 2;
+        return $"{x.Inv()} {y.Inv()} {size.Inv()} {size.Inv()}";
     }
 }

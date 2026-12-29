@@ -28,21 +28,21 @@ if (!sampleImage) {
 
   // --- Layout Planner: optimize a default 3-aircraft layout ---
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('text=Hangar Layout Planner');
+  await page.waitForSelector('[data-aircraft]');
   await page.screenshot({ path: `${outDir}/01-home.png`, fullPage: true });
 
-  await page.click('button:has-text("Optimize Layout")');
-  await page.waitForSelector('text=Collision status', { timeout: 15000 });
+  await page.click('button:has-text("Plan layout")');
+  await page.waitForSelector('button:has-text("Plan layout"):enabled', { timeout: 15000 });
   await page.waitForTimeout(500); // let the SVG finish rendering
   await page.screenshot({ path: `${outDir}/02-optimized.png`, fullPage: true });
 
   // --- Aircraft Detection: upload a real image, expect bbox overlays ---
   await page.goto(`${baseUrl}/detect`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('text=Aircraft Detection');
+  await page.waitForSelector('.photo'); // first sample loads on its own
   const fileInput = await page.$('input[type=file]');
   await fileInput.setInputFiles(sampleImage);
   // First /detect call is slow: YOLO model lazy-loads on first request (~3-5s).
-  await page.waitForSelector('svg image', { timeout: 30000 });
+  await page.waitForSelector('.photo image[href^="data:"]', { state: 'attached', timeout: 30000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${outDir}/03-detect.png`, fullPage: true });
 
